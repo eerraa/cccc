@@ -105,6 +105,11 @@ pub(crate) fn validate_bindings(home: &HomeLayout, request: &DaemonRequest) -> R
                 }
             }
             Some("completion") => request.op == "runtime_complete_turn",
+            // LOCAL PATCH (session standing access): no turn control.
+            Some("session") => !matches!(
+                request.op.as_str(),
+                "runtime_complete_turn" | "dots_work_claim" | "grok_work_claim"
+            ),
             _ => true,
         };
         // The permit is already held here. Recheck captured cloud authority

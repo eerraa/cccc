@@ -388,6 +388,33 @@ pub fn dots_execution_binding_for_session(
     Some(captured)
 }
 
+/// LOCAL PATCH (session standing access): outside an active turn, the
+/// explicitly paired Dot host session (the Dot and its cloud sub-agents) may
+/// still use business tools, like a paired ChatGPT Web conversation can.
+/// This lets long work continue after the turn that handed it over has been
+/// completed, instead of keeping one event run alive. Turn control stays
+/// turn-bound: claiming uses the claim path and completion needs the turn's
+/// execution. The authority ends when the binding's session changes, the
+/// Actor is paused or stopped (epoch rotation / disabled Actor) or the Group
+/// is paused or stopped; `validate_context` re-checks the session.
+pub fn dots_session_binding(connector: &Value, session: &str, tool_name: &str) -> Option<Value> {
+    if matches!(
+        tool_name,
+        "cccc_runtime_wait_next_turn" | "cccc_runtime_complete_turn"
+    ) {
+        return None;
+    }
+    let (dots, binding) = state(connector)?;
+    if session.is_empty() || binding["session_key"] != session {
+        return None;
+    }
+    let mut captured = binding.clone();
+    captured["connector_id"] = connector["connector_id"].clone();
+    captured["dots_epoch"] = dots["epoch"].clone();
+    captured["dots_stage"] = json!("session");
+    Some(captured)
+}
+
 /// Only a previously approved host session may request the current task.
 /// The returned snapshot is claim-only and cannot authorize business tools.
 pub fn dots_claim_binding(connector: &Value, session: &str) -> Option<Value> {
@@ -425,6 +452,19 @@ pub(super) fn validate_context(
             .is_some_and(|key| !key.is_empty())
             && expected["session_key"] == binding["session_key"]
             && expected.get("dots_wake_id") == Some(&dots["wake"]["event_id"])
+        {
+            Ok(())
+        } else {
+            Err(error("dots_task_expired"))
+        };
+    }
+    // LOCAL PATCH (session standing access): the paired session itself is the
+    // authority; it must still be the bound session in the same epoch.
+    if expected["dots_stage"] == "session" {
+        return if binding["session_key"]
+            .as_str()
+            .is_some_and(|key| !key.is_empty())
+            && expected["session_key"] == binding["session_key"]
         {
             Ok(())
         } else {

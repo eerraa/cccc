@@ -76,6 +76,17 @@ export function DotsAuditSection({ audit, active }: { audit: DotsAuditView; acti
         {t("dotsActor.audit.title", { defaultValue: "CCCC requests from this Dot" })}
       </div>
       <p className="text-[var(--color-text-secondary)]">{turnLine}</p>
+      {/* LOCAL PATCH (session standing access): work done outside any turn. */}
+      {audit.session_work && audit.session_work.count > 0 && audit.session_work.last_at_ms != null && (
+        <p className="text-[var(--color-text-secondary)]">
+          {t("dotsActor.audit.sessionWork", {
+            defaultValue:
+              "Outside turns (paired session): last answered work request {{age}} ago · {{count}} observed",
+            age: age(audit.session_work.last_at_ms, now),
+            count: audit.session_work.count,
+          })}
+        </p>
+      )}
       {audit.late && audit.late.count > 0 && audit.late.last_at_ms != null && (
         <p className="text-amber-700 dark:text-amber-300">
           {t("dotsActor.audit.late", {

@@ -136,7 +136,11 @@ pub(crate) fn revalidate_binding(home: &HomeLayout, binding: Option<&Value>) -> 
     let Some(binding) = binding else {
         return Ok(());
     };
-    if (binding["transport"] == "mcp_events" && binding["dots_stage"] != "execution")
+    // LOCAL PATCH (session standing access): a paired-session binding is also
+    // valid here; validate_binding re-checks its session, epoch and Actor.
+    if (binding["transport"] == "mcp_events"
+        && binding["dots_stage"] != "execution"
+        && binding["dots_stage"] != "session")
         || (binding["transport"] == "grok_webhook" && binding["grok_stage"] != "execution")
     {
         return Err(retired_authority());

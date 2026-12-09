@@ -92,6 +92,11 @@ pub(super) fn resolve(
                 connector, &session, tool_name,
             ) {
                 execution
+            } else if let Some(session_binding) =
+                // LOCAL PATCH (session standing access): outside an active turn.
+                web_model_connectors::dots_session_binding(connector, &session, tool_name)
+            {
+                session_binding
             } else {
                 if tool_name != "cccc_runtime_wait_next_turn" {
                     return Err(ApiError::forbidden(

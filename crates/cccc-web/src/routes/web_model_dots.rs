@@ -162,7 +162,7 @@ pub(super) fn extend_catalog(response: &mut Value) {
             continue;
         }
         let description = format!(
-            "For ChatGPT Dots only: use the execution actor_token returned by cccc_runtime_wait_next_turn for the current turn. On this instance, calls from the paired Dot session itself, including Dot cloud sub-agents, may omit actor_token while that claimed turn is active. The native subscription credential cannot authorize this tool. Ordinary paired ChatGPT conversations omit this field. {}",
+            "For ChatGPT Dots only: use the execution actor_token returned by cccc_runtime_wait_next_turn for the current turn. On this instance, calls from the paired Dot session itself, including Dot cloud sub-agents, may omit actor_token: during a claimed turn they act within that turn, and outside a turn they act with the paired session's standing access (not for claiming or completing turns). The native subscription credential cannot authorize this tool. Ordinary paired ChatGPT conversations omit this field. {}",
             session::CREDENTIAL_ARGUMENT_USAGE
         );
         tool["inputSchema"]["properties"]["actor_token"] = json!({"type":"string","minLength":43,"maxLength":43,

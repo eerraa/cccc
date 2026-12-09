@@ -113,6 +113,8 @@ export type DotsAuditView = {
   last_work_at_ms: number | null;
   /** LOCAL PATCH (late request attribution): entries evicted from the ring are not counted. */
   late?: { count: number; verified: number; probable: number; last_at_ms: number | null; retained_only: true };
+  /** LOCAL PATCH (session standing access): answered work outside any turn. */
+  session_work?: { count: number; last_at_ms: number | null };
   recent: DotsAuditEntry[];
   recent_limit: number;
   retained: number;

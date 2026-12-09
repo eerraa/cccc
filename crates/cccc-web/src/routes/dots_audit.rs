@@ -74,6 +74,9 @@ struct Ring {
     /// Whether any turn counter was ever evicted: a missing counter is then
     /// "not known", not zero.
     turn_counters_evicted: bool,
+    /// LOCAL PATCH (session standing access): answered work requests made
+    /// outside any turn (paired-session authority), with the last time.
+    session_work: (u64, Option<i64>),
     evicted: u64,
     last_ms: i64,
 }
@@ -178,6 +181,10 @@ fn push(key: String, entry: Entry) {
     }
     let ring = store.rings.entry(key).or_default();
     ring.last_ms = entry.ts_ms;
+    if entry.op == "work" && entry.outcome != "rejected" && entry.turn_id.is_none() {
+        ring.session_work.0 += 1;
+        ring.session_work.1 = Some(ring.session_work.1.map_or(entry.ts_ms, |t| t.max(entry.ts_ms)));
+    }
     if entry.op == "work"
         && entry.outcome != "rejected"
         && let Some(turn) = entry.turn_id.clone()
@@ -385,7 +392,7 @@ pub(super) fn status(connector_id: &str, binding: &Value, turn_id: Option<&str>)
     let key = scope_key(connector_id, binding)?;
     let turn = turn_id.filter(|t| !t.is_empty());
     // Copy a small snapshot under the lock; serialize outside it.
-    let (since_ms, counter, counters_evicted, recent, retained, evicted, unattributed, late) = {
+    let (since_ms, counter, counters_evicted, recent, retained, evicted, unattributed, late, session) = {
         let store = store().lock().ok()?;
         let ring = store.rings.get(&key);
         let counter = turn.and_then(|t| {
@@ -422,6 +429,7 @@ pub(super) fn status(connector_id: &str, binding: &Value, turn_id: Option<&str>)
             ring.map(|r| r.evicted).unwrap_or_default(),
             unattributed,
             late,
+            ring.map(|r| r.session_work).unwrap_or_default(),
         )
     };
     // A missing counter is 0 only when no counter was ever evicted.
@@ -436,6 +444,7 @@ pub(super) fn status(connector_id: &str, binding: &Value, turn_id: Option<&str>)
         "turn_id": turn,
         "turn_work_count": turn_work_count,
         "last_work_at_ms": last_work_at_ms,
+        "session_work": { "count": session.0, "last_at_ms": session.1 },
         "late": { "count": late.0 + late.1, "verified": late.0, "probable": late.1,
             "last_at_ms": late.2, "retained_only": true },
         "recent": recent.iter().map(entry_json).collect::<Vec<_>>(),
