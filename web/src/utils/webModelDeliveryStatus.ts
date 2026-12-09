@@ -334,6 +334,10 @@ export function webModelDeliveryAttention(
   actor: Actor,
   isRunning: boolean,
 ): WebModelDeliveryAttention | null {
+  // LOCAL PATCH (claim rejection visibility): a Dots member whose delivered
+  // wake was followed by a refused claim.
+  if (isRunning && actor.runtime === "chatgpt_dots")
+    return actor.web_model_delivery_attention === "claim_rejected" ? "claim_rejected" : null;
   if (!isRunning || !isBrowserWebModelRuntime(actor.runtime)) return null;
   const value = actor.web_model_delivery_attention;
   return value === "ambiguous" || value === "blocked" || value === "failed" ? value : null;

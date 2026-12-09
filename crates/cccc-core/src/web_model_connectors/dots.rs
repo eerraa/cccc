@@ -290,19 +290,22 @@ pub fn dots_binding_for_token(connector: &Value, token: &str, tool_name: &str) -
 const CLAIM_REJECTION_WINDOW_MS: i64 = 15 * 60 * 1000;
 
 /// LOCAL PATCH (claim rejection visibility): record that a claim was refused
-/// right after CCCC woke this Dot, e.g. `conversation_not_paired` after the
-/// Dot was restarted and its host session changed. The refused caller is not
-/// identified, so the record is kept only when a wake was delivered within the
-/// window; otherwise nothing is attributed to the Dot. Returns whether it was
-/// recorded. A later successful claim or a new pairing supersedes it.
+/// while this Dot's current wake is delivered and unclaimed, e.g.
+/// `conversation_not_paired` after the Dot was restarted and its host session
+/// changed. The refused caller is not identified (another unpaired
+/// conversation on the same connector looks the same), so the record is a
+/// display hint bound to that one wake, never an authority input. It applies
+/// only within the window after the wake was delivered. Returns whether it was
+/// recorded.
 pub fn dots_record_claim_rejection(home: &HomeLayout, id: &str, reason: &str) -> io::Result<bool> {
     dots_update(home, id, |connector| {
         let now = now_ms();
         let wake = &connector["dots"]["wake"];
-        let recent_wake = matches!(wake["state"].as_str(), Some("delivered" | "sending"))
+        let recent_wake = wake["state"] == "delivered"
+            && wake["event_id"].as_str().is_some_and(|id| !id.is_empty())
             && wake["sent_at_ms"]
                 .as_i64()
-                .is_some_and(|sent| now - sent <= CLAIM_REJECTION_WINDOW_MS);
+                .is_some_and(|sent| (0..=CLAIM_REJECTION_WINDOW_MS).contains(&(now - sent)));
         if !recent_wake {
             return Ok(false);
         }
@@ -317,21 +320,17 @@ pub fn dots_record_claim_rejection(home: &HomeLayout, id: &str, reason: &str) ->
 }
 
 /// LOCAL PATCH (claim rejection visibility): the recorded claim rejection
-/// reason while no claim has succeeded since it.
+/// reason while its wake is still the current one and still delivered but
+/// unclaimed. A successful claim (wake "claimed"), an idle claim or completion
+/// ("completed"), an interruption, a new wake or a new pairing all end it, so
+/// resolution follows wake state transitions rather than clock comparisons.
 pub fn dots_claim_rejection_outstanding(dots: &Value) -> Option<String> {
     let rejection = dots.get("claim_rejection").filter(|r| r.is_object())?;
-    let at = rejection["at_ms"].as_i64()?;
-    let claimed_ms = |record: &Value| {
-        record["claimed_at"]
-            .as_str()
-            .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
-            .map(|ts| ts.timestamp_millis())
-    };
-    let latest_claim = [&dots["execution"], &dots["last_execution"]]
-        .into_iter()
-        .filter_map(claimed_ms)
-        .max();
-    if latest_claim.is_some_and(|claimed| claimed >= at) {
+    let wake = &dots["wake"];
+    let same_wake = rejection["wake_event_id"]
+        .as_str()
+        .is_some_and(|id| !id.is_empty() && wake["event_id"] == id);
+    if !same_wake || wake["state"] != "delivered" {
         return None;
     }
     rejection["reason"].as_str().map(str::to_owned)

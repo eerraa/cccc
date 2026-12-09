@@ -450,7 +450,8 @@ export type Actor = {
   web_model_delivery_attention?: WebModelDeliveryAttention | null;
 };
 
-export type WebModelDeliveryAttention = "ambiguous" | "blocked" | "failed";
+// LOCAL PATCH (claim rejection visibility): "claim_rejected" for Dots members.
+export type WebModelDeliveryAttention = "ambiguous" | "blocked" | "failed" | "claim_rejected";
 
 export type ActorProfile = {
   id: string;

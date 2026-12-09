@@ -223,14 +223,15 @@ pub(super) fn project(
         }
     };
     let last = &dots["last_execution"];
-    // LOCAL PATCH (claim rejection visibility): a refused claim after a
-    // delivered wake replaces the delivery-only "waiting" picture.
+    // LOCAL PATCH (claim rejection visibility): a refused claim of the
+    // delivered wake is reported only when the wake itself has no delivery
+    // error, so a real callback failure is never hidden.
     let claim_rejection = if has_turn {
         None
     } else {
         store::dots_claim_rejection_outstanding(dots)
     };
-    let wake_error = if claim_rejection.is_some() {
+    let wake_error = if dots["wake"]["error_code"].is_null() && claim_rejection.is_some() {
         json!("dots_claim_rejected")
     } else {
         dots["wake"]["error_code"].clone()

@@ -96,7 +96,10 @@ fn list_snapshot(
                 if actor.runtime.is_web_model() {
                     object.extend(web_model_queue_fields(home, group, &actor)?);
                 }
-                if actor.runtime.is_browser_web_model() {
+                // LOCAL PATCH (claim rejection visibility): also for Dots members.
+                if actor.runtime.is_browser_web_model()
+                    || actor.runtime == cccc_contracts::ActorRuntime::ChatgptDots
+                {
                     object.insert(
                         "web_model_delivery_attention".into(),
                         super::actor_activity::web_model_delivery_attention(home, group, &actor)

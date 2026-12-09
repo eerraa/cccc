@@ -151,7 +151,10 @@ pub(super) fn activity_payload(
     let mut payload = super::working_state::runtime_actor_fields(home, actor, group, running);
     payload.insert("id".into(), json!(actor.id));
     payload.insert("running".into(), Value::Bool(running));
-    if actor.runtime.is_browser_web_model() {
+    // LOCAL PATCH (claim rejection visibility): also for Dots members.
+    if actor.runtime.is_browser_web_model()
+        || actor.runtime == cccc_contracts::ActorRuntime::ChatgptDots
+    {
         payload.insert(
             "web_model_delivery_attention".into(),
             web_model_delivery_attention(home, group, actor).map_or(Value::Null, Value::from),
@@ -170,6 +173,12 @@ pub(super) fn web_model_delivery_attention(
     group: &GroupDoc,
     actor: &Actor,
 ) -> Option<&'static str> {
+    // LOCAL PATCH (claim rejection visibility): a Dots member whose delivered
+    // wake was followed by a refused claim needs the user (reconnect the Dot).
+    // Reuses this attention field instead of changing the working state.
+    if actor.runtime == cccc_contracts::ActorRuntime::ChatgptDots {
+        return super::dots_events::claim_rejected(home, group, actor).then_some("claim_rejected");
+    }
     if !actor.runtime.is_browser_web_model() {
         return None;
     }

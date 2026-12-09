@@ -275,6 +275,7 @@
       "ambiguous": "Delivery unverified",
       "blocked": "Delivery paused",
       "failed": "Delivery failed",
+      "claim_rejected": "Woken, but its claim was refused: reconnect the Dot",
       "queued": "Queued messages: {{count}}",
       "submitting": "Submitting messages…",
       "last": "Last delivery {{time}}"

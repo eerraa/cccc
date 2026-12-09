@@ -215,12 +215,6 @@ fn web_model_turn_state(
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
     else {
-        // LOCAL PATCH (claim rejection visibility): a Dot that was woken but
-        // could not claim (e.g. its conversation changed after a restart) is
-        // not idle; "error" makes the member tile ask for attention.
-        if dots && super::dots_events::claim_rejected(home, group, actor) {
-            return ("error".to_owned(), "dots_claim_rejected".to_owned(), None, None);
-        }
         return (
             "idle".to_owned(),
             reason("dots_event_turn", "web_model_turn"),
