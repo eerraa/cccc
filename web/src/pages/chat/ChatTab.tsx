@@ -47,6 +47,7 @@ import { usePinnedIds } from "../../features/pins/pinStore";
 import { GroupWorkArea, type RuntimeActorRenderer } from "./GroupWorkArea";
 import { WorkViewComposerSlot } from "./WorkViewComposerSlot";
 import { RuntimeDock } from "./RuntimeDock";
+import { DotsTurnStatusLine } from "./DotsTurnStatusLine";
 import { ChatSenderFilter } from "./ChatSenderFilter";
 import { pinnedEmptyKey } from "../../hooks/chat/chatMessageFilters";
 import { useChatTab } from "../../hooks/useChatTab";
@@ -1874,6 +1875,13 @@ export function ChatTab({
                             data-chat-member-dock
                             data-runtime-dock-keyboard-hidden={hideDockForKeyboard || undefined}
                           >
+                            {!readOnly ? (
+                              <DotsTurnStatusLine
+                                groupId={selectedGroupId}
+                                runtimeActors={runtimeActors}
+                                onOpenRuntimeActor={onOpenRuntimeActor}
+                              />
+                            ) : null}
                             <RuntimeDock
                               placement={isSmallScreen ? "dock" : "row"}
                               motionVisible={!hideMemberDock}
