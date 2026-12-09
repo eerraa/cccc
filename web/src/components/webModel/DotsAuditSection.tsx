@@ -31,6 +31,10 @@ function Row({ entry }: { entry: DotsAuditEntry }) {
       <span className="text-[var(--color-text-muted)]">{clock(entry.ts_ms)}</span>
       <span>{entry.op}</span>
       <span className="font-semibold">{entry.tool}</span>
+      {/* LOCAL PATCH (late request attribution): evidence, not a change in status. */}
+      {entry.relation && (
+        <span className="rounded border px-1 text-[var(--color-text-secondary)]">{entry.relation}</span>
+      )}
       <span className={tone}>
         {entry.outcome}
         {entry.code ? ` (${entry.code})` : ""}
@@ -72,6 +76,18 @@ export function DotsAuditSection({ audit, active }: { audit: DotsAuditView; acti
         {t("dotsActor.audit.title", { defaultValue: "CCCC requests from this Dot" })}
       </div>
       <p className="text-[var(--color-text-secondary)]">{turnLine}</p>
+      {audit.late && audit.late.count > 0 && audit.late.last_at_ms != null && (
+        <p className="text-amber-700 dark:text-amber-300">
+          {t("dotsActor.audit.late", {
+            defaultValue:
+              "Refused requests after this turn completed: {{count}} (last {{age}} ago). Matched the turn’s credential: {{verified}}. From the paired session, turn inferred: {{probable}}. Only retained requests are counted.",
+            count: audit.late.count,
+            age: age(audit.late.last_at_ms, now),
+            verified: audit.late.verified,
+            probable: audit.late.probable,
+          })}
+        </p>
+      )}
       <p className="text-[var(--color-text-muted)]">
         {t("dotsActor.audit.scope", {
           defaultValue:

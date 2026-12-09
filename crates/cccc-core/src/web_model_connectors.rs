@@ -20,7 +20,8 @@ pub use dots::{
     DOTS_URL, begin_dots_pairing, bind_dots, confirm_dots_pairing, dots_binding_for_token,
     dots_claim_binding, dots_claim_rejection_outstanding, dots_execution_binding_for_session,
     dots_invalidate, dots_record_claim_rejection, dots_subscription_binding,
-    dots_subscription_token, dots_update, dots_wake_token,
+    // LOCAL PATCH (late request attribution): dots_token_turn is display only.
+    dots_subscription_token, dots_token_turn, dots_update, dots_wake_token,
 };
 const PAIRING_TTL_MS: i64 = 10 * 60 * 1000;
 

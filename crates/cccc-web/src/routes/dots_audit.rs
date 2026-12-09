@@ -18,6 +18,8 @@
 //! Entries are scoped to the exact binding (connector, group, actor,
 //! generation, revision) so a rebind never mixes histories. Rejections that
 //! could not be attributed to a binding are kept per connector.
+use cccc_core::web_model_connectors as connectors;
+use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -54,6 +56,8 @@ struct Entry {
     ts_ms: i64,
     duration_ms: u64,
     turn_id: Option<String>,
+    // LOCAL PATCH (late request attribution): evidence for a refused request only.
+    relation: Option<&'static str>,
     op: &'static str,
     auth: &'static str,
     tool: &'static str,
@@ -231,6 +235,7 @@ pub(super) fn record_bound(
             ts_ms: now_ms(),
             duration_ms: started.elapsed().as_millis() as u64,
             turn_id,
+            relation: None,
             op,
             auth,
             tool: safe_tool(tool_name),
@@ -240,11 +245,88 @@ pub(super) fn record_bound(
     );
 }
 
-/// Record a request the connector store refused, without a binding.
+// LOCAL PATCH (late request attribution): never return a route or mutate
+// connector state. A supplied but unusable credential cannot fall back to
+// session evidence, even if its JSON value is null or not a string.
+struct Attribution {
+    key: String,
+    turn_id: Option<String>,
+    relation: &'static str,
+    auth: &'static str,
+}
+
+fn rejected_attribution(
+    connector: &Value,
+    connector_id: &str,
+    request: &Value,
+    now: DateTime<Utc>,
+) -> Option<Attribution> {
+    let dots = &connector["dots"];
+    let active = &dots["execution"];
+    let last = &dots["last_execution"];
+    let supplied = request["params"]["arguments"].get("actor_token");
+    let (binding, turn_id, relation, auth) = if let Some(token) = supplied {
+        let turn = connectors::dots_token_turn(connector, token.as_str()?)?;
+        let binding = connectors::binding_for_actor(
+            connector,
+            dots["group_id"].as_str()?,
+            dots["actor_id"].as_str()?,
+            dots["generation"].as_str()?,
+        )?;
+        let in_turn = active["state"] == "active"
+            && active["epoch"] == dots["epoch"]
+            && active["turn_id"].as_str() == Some(turn.as_str());
+        let relation = if in_turn { "in_turn" } else { "late_verified" };
+        (binding, Some(turn), relation, "token")
+    } else {
+        let session = connectors::session_key(connector, &request["params"]["_meta"]).ok()?;
+        let binding = connectors::binding_for_session(connector, &session)?;
+        let (turn, relation) = if active["state"] == "active" {
+            match active["turn_id"].as_str()
+                .filter(|t| !t.is_empty() && active["epoch"] == dots["epoch"])
+            {
+                Some(t) => (Some(t), "in_turn"),
+                None => (None, "no_turn"),
+            }
+        } else if last["state"] == "completed"
+            && last["epoch"] == dots["epoch"]
+            && let Some(t) = last["turn_id"].as_str().filter(|id| !id.is_empty())
+            && last["completed_at"].as_str().is_some_and(|s| recently_completed(s, now))
+        {
+            (Some(t), "late_probable")
+        } else {
+            (None, "no_turn")
+        };
+        (binding, turn.map(str::to_owned), relation, "session")
+    };
+    // binding_for_session is connector-wide. Never borrow turn evidence
+    // from a different actor, generation, revision, or non-Dots binding.
+    if dots["epoch"].as_str().is_none_or(str::is_empty)
+        || !["group_id", "actor_id", "generation", "revision"].iter().all(|f| {
+            dots[*f].as_str().is_some_and(|s| !s.is_empty()) && binding[*f] == dots[*f]
+        })
+    {
+        return None;
+    }
+    Some(Attribution {
+        key: scope_key(connector_id, &binding)?,
+        turn_id,
+        relation,
+        auth,
+    })
+}
+
+fn recently_completed(completed_at: &str, now: DateTime<Utc>) -> bool {
+    DateTime::parse_from_rfc3339(completed_at).is_ok_and(|end| {
+        (TimeDelta::zero()..=TimeDelta::minutes(30)).contains(&now.signed_duration_since(end))
+    })
+}
+
+/// Record a refused request with the strongest available display evidence.
 pub(super) fn record_rejected(
     connector: &Value,
+    request: &Value,
     tool_name: &str,
-    had_token: bool,
     error_text: &str,
     started: Instant,
 ) {
@@ -255,16 +337,26 @@ pub(super) fn record_rejected(
     let Some(connector_id) = connector["connector_id"].as_str().filter(|id| !id.is_empty()) else {
         return;
     };
+    let now = Utc::now();
+    let attribution = rejected_attribution(connector, connector_id, request, now);
+    let (key, turn_id, relation, auth) = match attribution {
+        Some(a) => (a.key, a.turn_id, Some(a.relation), a.auth),
+        None => {
+            let supplied = request["params"]["arguments"].get("actor_token").is_some();
+            let auth = if supplied { "token_unverified" } else { "none" };
+            (unattributed_key(connector_id), None, None, auth)
+        }
+    };
     push(
-        unattributed_key(connector_id),
+        key,
         Entry {
             req_id: next_req_id(),
-            ts_ms: now_ms(),
+            ts_ms: now.timestamp_millis(),
             duration_ms: started.elapsed().as_millis() as u64,
-            turn_id: None,
+            turn_id,
+            relation,
             op: operation(tool_name),
-            // Refused before any credential or session was accepted.
-            auth: if had_token { "token_unverified" } else { "none" },
+            auth,
             tool: safe_tool(tool_name),
             outcome: "rejected",
             code: Some(rejection_code(error_text)),
@@ -278,6 +370,7 @@ fn entry_json(entry: &Entry) -> Value {
         "ts_ms": entry.ts_ms,
         "duration_ms": entry.duration_ms,
         "turn_id": entry.turn_id,
+        "relation": entry.relation,
         "op": entry.op,
         "auth": entry.auth,
         "tool": entry.tool,
@@ -292,13 +385,26 @@ pub(super) fn status(connector_id: &str, binding: &Value, turn_id: Option<&str>)
     let key = scope_key(connector_id, binding)?;
     let turn = turn_id.filter(|t| !t.is_empty());
     // Copy a small snapshot under the lock; serialize outside it.
-    let (since_ms, counter, counters_evicted, recent, retained, evicted, unattributed) = {
+    let (since_ms, counter, counters_evicted, recent, retained, evicted, unattributed, late) = {
         let store = store().lock().ok()?;
         let ring = store.rings.get(&key);
         let counter = turn.and_then(|t| {
             ring.and_then(|r| r.turn_work.iter().find(|(id, _, _)| id == t))
                 .map(|(_, count, last)| (*count, *last))
         });
+        // LOCAL PATCH (late request attribution): count the whole retained
+        // binding ring for this turn, not just the shorter recent display list.
+        let mut late = (0usize, 0usize, None::<i64>); // verified, probable, last
+        if let (Some(r), Some(t)) = (ring, turn) {
+            for e in r.entries.iter().filter(|e| e.turn_id.as_deref() == Some(t)) {
+                match e.relation {
+                    Some("late_verified") => late.0 += 1,
+                    Some("late_probable") => late.1 += 1,
+                    _ => continue,
+                }
+                late.2 = Some(late.2.map_or(e.ts_ms, |ms| ms.max(e.ts_ms)));
+            }
+        }
         let recent: Vec<Entry> = ring
             .map(|r| r.entries.iter().rev().take(RECENT_IN_STATUS).cloned().collect())
             .unwrap_or_default();
@@ -315,6 +421,7 @@ pub(super) fn status(connector_id: &str, binding: &Value, turn_id: Option<&str>)
             ring.map(|r| r.entries.len()).unwrap_or_default(),
             ring.map(|r| r.evicted).unwrap_or_default(),
             unattributed,
+            late,
         )
     };
     // A missing counter is 0 only when no counter was ever evicted.
@@ -329,6 +436,8 @@ pub(super) fn status(connector_id: &str, binding: &Value, turn_id: Option<&str>)
         "turn_id": turn,
         "turn_work_count": turn_work_count,
         "last_work_at_ms": last_work_at_ms,
+        "late": { "count": late.0 + late.1, "verified": late.0, "probable": late.1,
+            "last_at_ms": late.2, "retained_only": true },
         "recent": recent.iter().map(entry_json).collect::<Vec<_>>(),
         "recent_limit": RECENT_IN_STATUS,
         "retained": retained,
@@ -341,6 +450,16 @@ pub(super) fn status(connector_id: &str, binding: &Value, turn_id: Option<&str>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_session_window_is_inclusive_and_never_future() {
+        let now = "2026-12-09T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        assert!(recently_completed("2026-12-09T12:00:00Z", now));
+        assert!(recently_completed("2026-12-09T20:30:00+09:00", now));
+        assert!(!recently_completed("2026-12-09T11:29:59.999Z", now));
+        assert!(!recently_completed("2026-12-09T12:00:00.000001Z", now));
+        assert!(!recently_completed("not a timestamp", now));
+    }
 
     #[test]
     fn only_catalog_tool_names_are_kept() {

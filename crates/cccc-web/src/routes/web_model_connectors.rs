@@ -209,11 +209,11 @@ async fn run_connector_mcp(
                         reason,
                     );
                 }
-                // LOCAL PATCH (Dots request audit): unattributed rejection.
+                // LOCAL PATCH (late request attribution): display only, after refusal.
                 super::dots_audit::record_rejected(
                     connector,
+                    &request,
                     &tool_name,
-                    audit_had_token,
                     &text,
                     audit_started,
                 );

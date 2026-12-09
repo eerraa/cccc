@@ -249,6 +249,27 @@ fn execution_matches(execution: &Value, dots: &Value, event_id: &str, state: &st
             .is_some_and(|id| !id.is_empty())
 }
 
+/// LOCAL PATCH (late request attribution): identify a turn for display only.
+/// Unlike route resolution, this also recognizes a completed turn's work
+/// credential regardless of tool name. Never use this to grant access.
+pub fn dots_token_turn(connector: &Value, token: &str) -> Option<String> {
+    let (dots, binding) = state(connector)?;
+    for (record, expected_state) in [
+        (&dots["execution"], "active"),
+        (&dots["last_execution"], "completed"),
+    ] {
+        let Some(event_id) = record["event_id"].as_str().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        if execution_matches(record, dots, event_id, expected_state)
+            && token_matches(connector, &binding, token, Some(event_id))
+        {
+            return record["turn_id"].as_str().map(str::to_owned);
+        }
+    }
+    None
+}
+
 pub fn dots_binding_for_token(connector: &Value, token: &str, tool_name: &str) -> Option<Value> {
     let (dots, binding) = state(connector)?;
     for (stage, record) in [

@@ -94,6 +94,8 @@ export type DotsAuditEntry = {
   ts_ms: number;
   duration_ms: number;
   turn_id: string | null;
+  /** LOCAL PATCH (late request attribution): diagnostic evidence, not authorization. */
+  relation?: "in_turn" | "late_verified" | "late_probable" | "no_turn" | null;
   op: "claim" | "work" | "complete";
   auth: "token" | "session" | "pairing" | "token_unverified" | "none";
   tool: string;
@@ -109,6 +111,8 @@ export type DotsAuditView = {
   /** null: not known (older turn counters were dropped). */
   turn_work_count: number | null;
   last_work_at_ms: number | null;
+  /** LOCAL PATCH (late request attribution): entries evicted from the ring are not counted. */
+  late?: { count: number; verified: number; probable: number; last_at_ms: number | null; retained_only: true };
   recent: DotsAuditEntry[];
   recent_limit: number;
   retained: number;
