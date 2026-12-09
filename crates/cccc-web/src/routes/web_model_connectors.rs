@@ -180,11 +180,25 @@ async fn run_connector_mcp(
                 bound_route = Some(binding);
                 response
             }
-            Err(error) => session::result(
-                &request,
-                serde_json::json!({"error":error.to_string()}),
-                true,
-            ),
+            Err(error) => {
+                // LOCAL PATCH (claim rejection visibility): a refused Dots
+                // claim otherwise reaches only the 10-entry diagnostics ring,
+                // while the Dots panel keeps showing "Waiting for Dot".
+                let text = error.to_string();
+                if tool_name == "cccc_runtime_wait_next_turn"
+                    && connector["provider"] == "chatgpt_web"
+                    && let Some(reason) = ["conversation_not_paired", "dots_pairing_changed"]
+                        .into_iter()
+                        .find(|reason| text.contains(reason))
+                {
+                    let _ = cccc_core::web_model_connectors::dots_record_claim_rejection(
+                        &state.home,
+                        connector["connector_id"].as_str().unwrap_or_default(),
+                        reason,
+                    );
+                }
+                session::result(&request, serde_json::json!({"error":text}), true)
+            }
         }
     } else if method == "tools/list" {
         serde_json::json!({"jsonrpc":"2.0","id":request["id"],"result":{"tools":cccc_mcp::web_model_catalog()}})

@@ -163,6 +163,16 @@ pub(super) fn active_turn_execution(
     Ok(turn_execution_current(group, actor, &execution, runtime).then_some(execution))
 }
 
+/// LOCAL PATCH (claim rejection visibility): whether this Dots member's last
+/// claim after a wake was refused and no claim has succeeded since. Reads the
+/// published store like `active_turn_execution`.
+pub(super) fn claim_rejected(home: &HomeLayout, group: &GroupDoc, actor: &Actor) -> bool {
+    store::snapshot(home)
+        .ok()
+        .and_then(|connectors| bound_connector(connectors, group, actor))
+        .is_some_and(|connector| store::dots_claim_rejection_outstanding(&connector["dots"]).is_some())
+}
+
 pub(super) fn project(
     home: &HomeLayout,
     group: &GroupDoc,
@@ -213,6 +223,18 @@ pub(super) fn project(
         }
     };
     let last = &dots["last_execution"];
+    // LOCAL PATCH (claim rejection visibility): a refused claim after a
+    // delivered wake replaces the delivery-only "waiting" picture.
+    let claim_rejection = if has_turn {
+        None
+    } else {
+        store::dots_claim_rejection_outstanding(dots)
+    };
+    let wake_error = if claim_rejection.is_some() {
+        json!("dots_claim_rejected")
+    } else {
+        dots["wake"]["error_code"].clone()
+    };
     Ok(
         json!({"group_id":group.group_id,"actor_id":actor.id,"enabled":actor.enabled,
         "connected":connector.is_some(),"paired":paired,"subscribed":subscribed,"phase":phase,"pending_count":pending,
@@ -221,7 +243,8 @@ pub(super) fn project(
         "active_event_ids":runtime["active_event_ids"].as_array().cloned().unwrap_or_default(),
         "last_execution":if last.is_object() { json!({"turn_id":last["turn_id"],"event_ids":last["event_ids"],
             "status":last["status"],"completed_at":last["completed_at"]}) } else { Value::Null },
-        "error_code":if phase == "interrupted" { json!("dots_execution_interrupted") } else { dots["wake"]["error_code"].clone() },
+        "error_code":if phase == "interrupted" { json!("dots_execution_interrupted") } else { wake_error },
+        "claim_rejection_reason":claim_rejection,
         "subscription_expires_at":dots["subscription"]["expires_at_ms"]}),
     )
 }

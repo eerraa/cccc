@@ -153,6 +153,10 @@ pub fn confirm_dots_pairing(home: &HomeLayout, id: &str, pairing_id: &str) -> io
             return Ok(binding);
         }
         connector["bindings"][&key]["session_key"] = json!(session);
+        // LOCAL PATCH (claim rejection visibility): a new pairing resolves it.
+        if let Some(dots) = connector["dots"].as_object_mut() {
+            dots.remove("claim_rejection");
+        }
         connector["bindings"][&key]["pairing_id"] = json!(pairing_id);
         connector["bindings"][&key]["updated_at"] = json!(cccc_contracts::utc_now());
         connector["pairings"][&key]["state"] = json!("bound");
@@ -279,6 +283,58 @@ pub fn dots_binding_for_token(connector: &Value, token: &str, tool_name: &str) -
         return Some(captured);
     }
     None
+}
+
+/// LOCAL PATCH (claim rejection visibility): how long after a delivered wake a
+/// rejected claim is attributed to that wake.
+const CLAIM_REJECTION_WINDOW_MS: i64 = 15 * 60 * 1000;
+
+/// LOCAL PATCH (claim rejection visibility): record that a claim was refused
+/// right after CCCC woke this Dot, e.g. `conversation_not_paired` after the
+/// Dot was restarted and its host session changed. The refused caller is not
+/// identified, so the record is kept only when a wake was delivered within the
+/// window; otherwise nothing is attributed to the Dot. Returns whether it was
+/// recorded. A later successful claim or a new pairing supersedes it.
+pub fn dots_record_claim_rejection(home: &HomeLayout, id: &str, reason: &str) -> io::Result<bool> {
+    dots_update(home, id, |connector| {
+        let now = now_ms();
+        let wake = &connector["dots"]["wake"];
+        let recent_wake = matches!(wake["state"].as_str(), Some("delivered" | "sending"))
+            && wake["sent_at_ms"]
+                .as_i64()
+                .is_some_and(|sent| now - sent <= CLAIM_REJECTION_WINDOW_MS);
+        if !recent_wake {
+            return Ok(false);
+        }
+        let wake_event_id = wake["event_id"].clone();
+        connector["dots"]["claim_rejection"] = json!({
+            "reason": reason,
+            "at_ms": now,
+            "wake_event_id": wake_event_id,
+        });
+        Ok(true)
+    })
+}
+
+/// LOCAL PATCH (claim rejection visibility): the recorded claim rejection
+/// reason while no claim has succeeded since it.
+pub fn dots_claim_rejection_outstanding(dots: &Value) -> Option<String> {
+    let rejection = dots.get("claim_rejection").filter(|r| r.is_object())?;
+    let at = rejection["at_ms"].as_i64()?;
+    let claimed_ms = |record: &Value| {
+        record["claimed_at"]
+            .as_str()
+            .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
+            .map(|ts| ts.timestamp_millis())
+    };
+    let latest_claim = [&dots["execution"], &dots["last_execution"]]
+        .into_iter()
+        .filter_map(claimed_ms)
+        .max();
+    if latest_claim.is_some_and(|claimed| claimed >= at) {
+        return None;
+    }
+    rejection["reason"].as_str().map(str::to_owned)
 }
 
 /// LOCAL PATCH (session-scoped execution): a call from the explicitly paired Dot

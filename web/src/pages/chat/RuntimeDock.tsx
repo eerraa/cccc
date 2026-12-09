@@ -293,6 +293,11 @@ function RuntimeDockActorButtonView({
       return t(nativeStatusKey.includes(":") ? nativeStatusKey : `actors:${nativeStatusKey}`);
     }
     if (terminalReport) return t(`actors:${terminalProgramStatusLabelKey(terminalReport)}`);
+    // LOCAL PATCH (claim rejection visibility): name why a Dots member needs attention.
+    if (workingState === "error" && item.actor.effective_working_reason === "dots_claim_rejected")
+      return t("chat:dotsClaimRejected", {
+        defaultValue: "Woken, but CCCC refused its claim: reconnect the Dot",
+      });
     if (item.liveWorkCard && !useRuntimeStatus) {
       return getLiveWorkBadgeLabel(item.liveWorkCard, (key, options) => t(`chat:${key}`, options));
     }

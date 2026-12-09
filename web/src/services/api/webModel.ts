@@ -81,6 +81,8 @@ export type DotsActorState = {
     completed_at: string;
   } | null;
   error_code?: string | null;
+  /** LOCAL PATCH (claim rejection visibility) */
+  claim_rejection_reason?: string | null;
   subscription_expires_at?: number | null;
 };
 

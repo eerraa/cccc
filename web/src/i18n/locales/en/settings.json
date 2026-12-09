@@ -2283,6 +2283,7 @@
       "deliveryUnconfirmed": "Delivery has not been confirmed. Review Dots before resolving it; CCCC will not resend the task automatically.",
       "executionInterrupted": "CCCC access changed before the result arrived. Review the unfinished task in Dots.",
       "subscriptionGone": "The native event subscription is no longer valid. Get setup instructions again and update the native task in Dots.",
+      "claimRejected": "The Dot woke up but CCCC refused its claim: its conversation is not the paired one (for example after the Dot was restarted). Open this agent's edit screen, Disconnect Dots, then Connect Dots and paste the setup instructions into the Dot.",
       "connectorRequired": "Configure the shared ChatGPT connector first.",
       "bindingConflict": "This shared connector already has a Dots agent. Pause and disconnect that agent before moving the connection."
     },

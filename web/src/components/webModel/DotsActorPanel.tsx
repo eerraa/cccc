@@ -37,6 +37,8 @@ const deliveryErrorKeys: Record<string, string> = {
   dots_delivery_unconfirmed: "dotsActor.errors.deliveryUnconfirmed",
   dots_execution_interrupted: "dotsActor.errors.executionInterrupted",
   dots_subscription_gone: "dotsActor.errors.subscriptionGone",
+  // LOCAL PATCH (claim rejection visibility)
+  dots_claim_rejected: "dotsActor.errors.claimRejected",
 };
 const requestErrorKeys: Record<string, string> = {
   connector_unavailable: "dotsActor.errors.connectorRequired",

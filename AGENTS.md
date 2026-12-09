@@ -15,6 +15,7 @@
 | 커밋 | 내용 | 파일 |
 |---|---|---|
 | `d0944a2` | 활성 Dots 턴 동안 페어링된 Dot 세션(클라우드 서브에이전트 포함)이 `actor_token` 없이 작업 도구 사용 | `crates/cccc-core/src/web_model_connectors{.rs,/dots.rs}`, `crates/cccc-web/src/routes/web_model_connector_store.rs`, `crates/cccc-web/src/routes/web_model_dots.rs` |
+| (claim rejection visibility) | 알림 전달 후 15분 안의 Dots claim 거절(`conversation_not_paired`, `dots_pairing_changed`)을 기록해 Dots 패널 `error_code=dots_claim_rejected`, 멤버 상태 `error`(아이콘 주의)로 표시. 이후 claim 성공이나 새 페어링으로 해소 | `crates/cccc-core/src/web_model_connectors{.rs,/dots.rs}`, `crates/cccc-web/src/routes/web_model_connectors.rs`, `crates/cccc-daemon/src/ops/{dots_events.rs,working_state.rs}`, `web/src/components/webModel/DotsActorPanel.tsx`, `web/src/pages/chat/RuntimeDock.tsx`, `web/src/services/api/webModel.ts`, `web/src/i18n/locales/en/settings.json` |
 
 - 업스트림 파일은 최소 수정하고, 변경 지점에 `LOCAL PATCH` 주석을 단다. 새 기능은 가능하면 새 파일로 둔다.
 - 패치 하나는 커밋 하나로 둔다. 커밋 메시지는 업스트림 관례대로 영어로 쓴다.
