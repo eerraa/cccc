@@ -118,6 +118,7 @@ fn setup_instruction(token: &str, pairing_code: Option<&str>) -> String {
 This setup-only code is valid for 10 minutes; never save it in the task handler. Continue only with state=bound and routing_mode=mcp_events. On rejection, report the error and request fresh instructions for this Actor."#),
         None => "1. This Actor is already paired. Use the same Dot conversation; do not pair or select another Actor.".into(),
     };
+    // LOCAL PATCH (handler rejection branch): keep the same-turn closeout bounded.
     format!(
         r#"Create and save a native event-triggered task in Dots using ChatGPT's built-in task/monitoring capability. If this Actor already has such a task, update that task instead of creating another.
 Use the existing CCCC plugin in this Dot's ChatGPT account. Refresh its tools and events if it predates this CCCC update.
@@ -135,7 +136,7 @@ ChatGPT metadata identifies the explicitly paired Dot. Do not supply Actor or Gr
 If work_available:
 {handoff}
 Follow that turn's system_prompt and instructions. Use the actor_token returned in that tool result for all CCCC calls in this turn, including cccc_code_exec. Reply through CCCC, then call cccc_runtime_complete_turn with the exact turn_id, event_ids and execution actor_token.
-If idle, stopped or turn_in_progress, exit. If paired_actor_stopped or dots_actor_stopped is returned, report that CCCC access is paused and exit; this does not mean pairing was lost. Do not enable access yourself. If another call is rejected, report it and stop; do not poll, recover another turn, reconnect or infer another identity.
+If idle, stopped or turn_in_progress, exit. If paired_actor_stopped or dots_actor_stopped is returned, report that CCCC access is paused and exit; this does not mean pairing was lost. Do not enable access yourself. If a work call is rejected, stop project work, reply with the exact error (redact credentials), then attempt completion once for the same turn. If reply or completion is rejected, report that failure and stop. Do not poll, recover another turn, reconnect or infer another identity.
 {credential_usage}
 END CCCC DOTS HANDLER
 
@@ -573,6 +574,12 @@ mod tests {
         assert!(setup.contains("call cccc_connector_status once"));
         assert!(setup.contains("Pairing is complete; CCCC access is paused"));
         assert!(handler.contains("paired_actor_stopped"));
+        assert!(handler.contains(concat!(
+            "If a work call is rejected, stop project work, reply with the exact error ",
+            "(redact credentials), then attempt completion once for the same turn. ",
+            "If reply or completion is rejected, report that failure and stop. ",
+            "Do not poll, recover another turn, reconnect or infer another identity."
+        )));
         assert!(handler.contains("Host JavaScript orchestration"));
         assert!(handler.contains("this same run's original claim tool result"));
         assert!(handler.contains("cccc_code_exec source/code"));
