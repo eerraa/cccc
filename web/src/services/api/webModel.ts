@@ -95,7 +95,7 @@ export type DotsAuditEntry = {
   duration_ms: number;
   turn_id: string | null;
   op: "claim" | "work" | "complete";
-  auth: "token" | "session" | "pairing" | "none";
+  auth: "token" | "session" | "pairing" | "token_unverified" | "none";
   tool: string;
   outcome: "ok" | "mcp_error" | "rejected";
   code: string | null;
@@ -106,10 +106,13 @@ export type DotsAuditView = {
   scope: "top_level_requests";
   since_ms: number;
   turn_id: string | null;
+  /** null: not known (older turn counters were dropped). */
   turn_work_count: number | null;
   last_work_at_ms: number | null;
   recent: DotsAuditEntry[];
+  recent_limit: number;
   retained: number;
+  retained_limit: number;
   evicted: number;
   unattributed_rejections: DotsAuditEntry[];
 };

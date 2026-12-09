@@ -33,16 +33,26 @@ pub(super) fn routes() -> Router<AppState> {
 
 async fn status(State(state): State<AppState>, Query(query): Query<ActorQuery>) -> ApiResult {
     let args = json!({"group_id":query.group_id,"actor_id":query.actor_id});
+    // LOCAL PATCH (Dots request audit): the binding before and after the daemon
+    // read must be the same; otherwise a rebind happened in between and the
+    // turn from the daemon may not belong to this binding's history.
+    let binding_before =
+        super::web_model_connector_store::for_actor(&state, &query.group_id, &query.actor_id);
     let mut result = call(
         &state,
         "dots_events_status",
         args.as_object().expect("object").clone(),
     )
     .await?;
-    // LOCAL PATCH (Dots request audit): attach the in-memory view for this
-    // actor's current binding only (same connector, generation and revision).
-    if let Some(binding) =
-        super::web_model_connector_store::for_actor(&state, &query.group_id, &query.actor_id)
+    let binding_after =
+        super::web_model_connector_store::for_actor(&state, &query.group_id, &query.actor_id);
+    let same_binding = |a: &Value, b: &Value| {
+        ["connector_id", "generation", "revision", "transport"]
+            .iter()
+            .all(|field| a[*field] == b[*field])
+    };
+    if let (Some(binding), Some(before)) = (binding_after, binding_before)
+        && same_binding(&binding, &before)
     {
         let turn = result["active_turn_id"]
             .as_str()

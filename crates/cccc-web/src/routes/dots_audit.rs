@@ -6,10 +6,14 @@
 //! audit and not a liveness signal:
 //! - Calls nested inside `cccc_code_exec` / capability tools run inside the MCP
 //!   router and never pass through this route, so they are not recorded.
-//! - Entries are kept in memory only and reset when CCCC restarts.
-//! - Nothing caller-controlled is stored except a CCCC tool name matching the
-//!   tool-name pattern: no arguments, paths, commands, results, tokens or
-//!   session keys.
+//! - Entries are kept in memory only and reset when the CCCC Web process
+//!   restarts. A request is recorded when its response is known, so a call
+//!   still running is not shown yet; pair/status calls are handled earlier and
+//!   are not recorded.
+//! - Nothing caller-controlled is stored: the tool name is kept only when it is
+//!   in CCCC's own web-model tool catalog (otherwise `unknown_tool`), and
+//!   rejection reasons are mapped to a fixed code set (otherwise `other`). No
+//!   arguments, paths, commands, results, tokens or session keys.
 //!
 //! Entries are scoped to the exact binding (connector, group, actor,
 //! generation, revision) so a rebind never mixes histories. Rejections that
@@ -23,6 +27,10 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 const RING_CAPACITY: usize = 200;
 const TURN_COUNTERS: usize = 64;
 const RECENT_IN_STATUS: usize = 20;
+const UNATTRIBUTED_IN_STATUS: usize = 5;
+/// Global cap on scopes (bindings plus per-connector unattributed rings).
+/// Old revisions and removed connectors are evicted least-recently-used.
+const MAX_SCOPES: usize = 32;
 
 /// Rejection codes produced by the connector store / Dots routing.
 const REJECTION_CODES: &[&str] = &[
@@ -48,7 +56,7 @@ struct Entry {
     turn_id: Option<String>,
     op: &'static str,
     auth: &'static str,
-    tool: String,
+    tool: &'static str,
     outcome: &'static str,
     code: Option<&'static str>,
 }
@@ -59,7 +67,11 @@ struct Ring {
     /// Exact per-turn counters of recorded work requests, independent of the
     /// ring's eviction. Bounded to the most recent turns.
     turn_work: VecDeque<(String, u64, i64)>,
+    /// Whether any turn counter was ever evicted: a missing counter is then
+    /// "not known", not zero.
+    turn_counters_evicted: bool,
     evicted: u64,
+    last_ms: i64,
 }
 
 struct Store {
@@ -109,13 +121,12 @@ fn unattributed_key(connector_id: &str) -> String {
     format!("{connector_id}|unattributed")
 }
 
-fn safe_tool(name: &str) -> String {
-    let valid = name.starts_with("cccc_")
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-    if valid { name.to_owned() } else { "unknown_tool".to_owned() }
+/// Only names from CCCC's own web-model tool catalog are kept.
+fn safe_tool(name: &str) -> &'static str {
+    cccc_core::web_model_tool_names()
+        .chain(["cccc_pair", "cccc_connector_status"])
+        .find(|known| *known == name)
+        .unwrap_or("unknown_tool")
 }
 
 fn operation(tool: &str) -> &'static str {
@@ -150,7 +161,19 @@ fn push(key: String, entry: Entry) {
     let Ok(mut store) = store().lock() else {
         return;
     };
+    if !store.rings.contains_key(&key) && store.rings.len() >= MAX_SCOPES {
+        // Least recently written scope goes first; the incoming one is newest.
+        if let Some(oldest) = store
+            .rings
+            .iter()
+            .min_by_key(|(_, ring)| ring.last_ms)
+            .map(|(k, _)| k.clone())
+        {
+            store.rings.remove(&oldest);
+        }
+    }
     let ring = store.rings.entry(key).or_default();
+    ring.last_ms = entry.ts_ms;
     if entry.op == "work"
         && entry.outcome != "rejected"
         && let Some(turn) = entry.turn_id.clone()
@@ -162,6 +185,7 @@ fn push(key: String, entry: Entry) {
             ring.turn_work.push_back((turn, 1, entry.ts_ms));
             while ring.turn_work.len() > TURN_COUNTERS {
                 ring.turn_work.pop_front();
+                ring.turn_counters_evicted = true;
             }
         }
     }
@@ -239,7 +263,8 @@ pub(super) fn record_rejected(
             duration_ms: started.elapsed().as_millis() as u64,
             turn_id: None,
             op: operation(tool_name),
-            auth: if had_token { "token" } else { "none" },
+            // Refused before any credential or session was accepted.
+            auth: if had_token { "token_unverified" } else { "none" },
             tool: safe_tool(tool_name),
             outcome: "rejected",
             code: Some(rejection_code(error_text)),
@@ -265,33 +290,51 @@ fn entry_json(entry: &Entry) -> Value {
 /// last completed turn's) recorded work requests and the most recent entries.
 pub(super) fn status(connector_id: &str, binding: &Value, turn_id: Option<&str>) -> Option<Value> {
     let key = scope_key(connector_id, binding)?;
-    let store = store().lock().ok()?;
-    let ring = store.rings.get(&key);
     let turn = turn_id.filter(|t| !t.is_empty());
-    let (turn_work_count, last_work_at_ms) = turn
-        .and_then(|t| {
+    // Copy a small snapshot under the lock; serialize outside it.
+    let (since_ms, counter, counters_evicted, recent, retained, evicted, unattributed) = {
+        let store = store().lock().ok()?;
+        let ring = store.rings.get(&key);
+        let counter = turn.and_then(|t| {
             ring.and_then(|r| r.turn_work.iter().find(|(id, _, _)| id == t))
-                .map(|(_, count, last)| (Some(*count), Some(*last)))
-        })
-        .unwrap_or((turn.map(|_| 0), None));
-    let recent: Vec<Value> = ring
-        .map(|r| r.entries.iter().rev().take(RECENT_IN_STATUS).map(entry_json).collect())
-        .unwrap_or_default();
-    let unattributed: Vec<Value> = store
-        .rings
-        .get(&unattributed_key(connector_id))
-        .map(|r| r.entries.iter().rev().take(5).map(entry_json).collect())
-        .unwrap_or_default();
+                .map(|(_, count, last)| (*count, *last))
+        });
+        let recent: Vec<Entry> = ring
+            .map(|r| r.entries.iter().rev().take(RECENT_IN_STATUS).cloned().collect())
+            .unwrap_or_default();
+        let unattributed: Vec<Entry> = store
+            .rings
+            .get(&unattributed_key(connector_id))
+            .map(|r| r.entries.iter().rev().take(UNATTRIBUTED_IN_STATUS).cloned().collect())
+            .unwrap_or_default();
+        (
+            store.started_ms,
+            counter,
+            ring.is_some_and(|r| r.turn_counters_evicted),
+            recent,
+            ring.map(|r| r.entries.len()).unwrap_or_default(),
+            ring.map(|r| r.evicted).unwrap_or_default(),
+            unattributed,
+        )
+    };
+    // A missing counter is 0 only when no counter was ever evicted.
+    let (turn_work_count, last_work_at_ms) = match (turn, counter) {
+        (_, Some((count, last))) => (Some(count), Some(last)),
+        (Some(_), None) if !counters_evicted => (Some(0), None),
+        _ => (None, None),
+    };
     Some(json!({
         "scope": "top_level_requests",
-        "since_ms": store.started_ms,
+        "since_ms": since_ms,
         "turn_id": turn,
         "turn_work_count": turn_work_count,
         "last_work_at_ms": last_work_at_ms,
-        "recent": recent,
-        "retained": ring.map(|r| r.entries.len()).unwrap_or_default(),
-        "evicted": ring.map(|r| r.evicted).unwrap_or_default(),
-        "unattributed_rejections": unattributed,
+        "recent": recent.iter().map(entry_json).collect::<Vec<_>>(),
+        "recent_limit": RECENT_IN_STATUS,
+        "retained": retained,
+        "retained_limit": RING_CAPACITY,
+        "evicted": evicted,
+        "unattributed_rejections": unattributed.iter().map(entry_json).collect::<Vec<_>>(),
     }))
 }
 
@@ -300,10 +343,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tool_names_outside_the_pattern_are_not_kept() {
-        assert_eq!(safe_tool("cccc_repo"), "cccc_repo");
+    fn only_catalog_tool_names_are_kept() {
+        assert_eq!(safe_tool("cccc_runtime_wait_next_turn"), "cccc_runtime_wait_next_turn");
+        assert_eq!(safe_tool("cccc_made_up_user_value"), "unknown_tool");
         assert_eq!(safe_tool("cccc_repo D:\\secret"), "unknown_tool");
-        assert_eq!(safe_tool("other_tool"), "unknown_tool");
     }
 
     #[test]

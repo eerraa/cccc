@@ -45,19 +45,27 @@ function Row({ entry }: { entry: DotsAuditEntry }) {
 export function DotsAuditSection({ audit, active }: { audit: DotsAuditView; active: boolean }) {
   const { t } = useTranslation("settings");
   const now = Date.now();
-  const turnLine = audit.turn_id
-    ? audit.last_work_at_ms
+  const which = active ? "Open turn" : "Last turn";
+  const turnLine = !audit.turn_id
+    ? t("dotsActor.audit.noTurn", { defaultValue: "No turn observed yet" })
+    : audit.last_work_at_ms
       ? t("dotsActor.audit.lastWork", {
-          defaultValue: "{{which}}: last work request {{age}} ago · {{count}} work requests recorded",
-          which: active ? "Open turn" : "Last turn",
+          defaultValue:
+            "{{which}}: last answered work request {{age}} ago · {{count}} answered work requests observed",
+          which,
           age: age(audit.last_work_at_ms, now),
           count: audit.turn_work_count ?? 0,
         })
-      : t("dotsActor.audit.noWork", {
-          defaultValue: "{{which}}: no work request recorded (cloud work is not visible here)",
-          which: active ? "Open turn" : "Last turn",
-        })
-    : t("dotsActor.audit.noTurn", { defaultValue: "No turn yet since CCCC started" });
+      : audit.turn_work_count === 0
+        ? t("dotsActor.audit.noWork", {
+            defaultValue:
+              "{{which}}: no answered work request observed since recording started (cloud work is not visible here)",
+            which,
+          })
+        : t("dotsActor.audit.unknownWork", {
+            defaultValue: "{{which}}: work requests not known (older turn counters were dropped)",
+            which,
+          });
   return (
     <section className={`${nativeActorCard} flex flex-col gap-2 px-4 py-3 text-xs`} aria-label="CCCC requests">
       <div className="font-semibold">
@@ -67,9 +75,11 @@ export function DotsAuditSection({ audit, active }: { audit: DotsAuditView; acti
       <p className="text-[var(--color-text-muted)]">
         {t("dotsActor.audit.scope", {
           defaultValue:
-            "Top-level requests only, since {{since}}. Calls inside cccc_code_exec and work done in the cloud are not shown. {{retained}} kept{{evicted}}.",
+            "Recorded since {{since}}; resets when CCCC Web restarts. Only top-level requests whose response came back: calls still running, calls inside cccc_code_exec and work done in the cloud are not shown. {{retained}} of up to {{limit}} kept for this connection{{evicted}}; the list shows the latest {{shown}}.",
           since: clock(audit.since_ms),
           retained: audit.retained,
+          limit: audit.retained_limit,
+          shown: audit.recent_limit,
           evicted: audit.evicted ? `, ${audit.evicted} older dropped` : "",
         })}
       </p>
