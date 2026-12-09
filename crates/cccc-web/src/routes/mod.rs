@@ -74,6 +74,8 @@ mod web_model_delivery;
 mod web_model_delivery_completion;
 mod web_model_delivery_state;
 mod web_model_dots;
+// LOCAL PATCH (Dots request audit)
+mod dots_audit;
 mod web_model_pairing;
 mod web_model_shared_browser;
 mod web_model_supervisor;

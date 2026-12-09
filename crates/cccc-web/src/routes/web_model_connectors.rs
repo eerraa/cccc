@@ -159,6 +159,9 @@ async fn run_connector_mcp(
     } else if let Some(response) = session::handle(state, connector, &request).await {
         response
     } else if method == "tools/call" {
+        // LOCAL PATCH (Dots request audit): capture before actor_token is stripped.
+        let audit_started = std::time::Instant::now();
+        let audit_had_token = request["params"]["arguments"].get("actor_token").is_some();
         match store::resolve(state, connector, &request) {
             Ok(binding) => {
                 if (connector["provider"] == "grok_web" || binding["transport"] == "mcp_events")
@@ -177,6 +180,15 @@ async fn run_connector_mcp(
                 } else {
                     cccc_mcp::handle_request_for_binding(&state.home, &request, &binding).await
                 };
+                // LOCAL PATCH (Dots request audit): top-level Dots requests only.
+                super::dots_audit::record_bound(
+                    connector["connector_id"].as_str().unwrap_or_default(),
+                    &binding,
+                    &tool_name,
+                    audit_had_token,
+                    &response,
+                    audit_started,
+                );
                 bound_route = Some(binding);
                 response
             }
@@ -197,6 +209,14 @@ async fn run_connector_mcp(
                         reason,
                     );
                 }
+                // LOCAL PATCH (Dots request audit): unattributed rejection.
+                super::dots_audit::record_rejected(
+                    connector,
+                    &tool_name,
+                    audit_had_token,
+                    &text,
+                    audit_started,
+                );
                 session::result(&request, serde_json::json!({"error":text}), true)
             }
         }

@@ -83,7 +83,35 @@ export type DotsActorState = {
   error_code?: string | null;
   /** LOCAL PATCH (claim rejection visibility) */
   claim_rejection_reason?: string | null;
+  /** LOCAL PATCH (Dots request audit): in-memory, top-level requests only. */
+  audit?: DotsAuditView | null;
   subscription_expires_at?: number | null;
+};
+
+/** LOCAL PATCH (Dots request audit) */
+export type DotsAuditEntry = {
+  req_id: number;
+  ts_ms: number;
+  duration_ms: number;
+  turn_id: string | null;
+  op: "claim" | "work" | "complete";
+  auth: "token" | "session" | "pairing" | "none";
+  tool: string;
+  outcome: "ok" | "mcp_error" | "rejected";
+  code: string | null;
+};
+
+/** LOCAL PATCH (Dots request audit) */
+export type DotsAuditView = {
+  scope: "top_level_requests";
+  since_ms: number;
+  turn_id: string | null;
+  turn_work_count: number | null;
+  last_work_at_ms: number | null;
+  recent: DotsAuditEntry[];
+  retained: number;
+  evicted: number;
+  unattributed_rejections: DotsAuditEntry[];
 };
 
 export type DotsActorActionResult = { connected?: boolean; url?: string; instructions?: string };

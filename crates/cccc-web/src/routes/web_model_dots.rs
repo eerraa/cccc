@@ -33,14 +33,31 @@ pub(super) fn routes() -> Router<AppState> {
 
 async fn status(State(state): State<AppState>, Query(query): Query<ActorQuery>) -> ApiResult {
     let args = json!({"group_id":query.group_id,"actor_id":query.actor_id});
-    Ok(success(
-        call(
-            &state,
-            "dots_events_status",
-            args.as_object().expect("object").clone(),
-        )
-        .await?,
-    ))
+    let mut result = call(
+        &state,
+        "dots_events_status",
+        args.as_object().expect("object").clone(),
+    )
+    .await?;
+    // LOCAL PATCH (Dots request audit): attach the in-memory view for this
+    // actor's current binding only (same connector, generation and revision).
+    if let Some(binding) =
+        super::web_model_connector_store::for_actor(&state, &query.group_id, &query.actor_id)
+    {
+        let turn = result["active_turn_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .or_else(|| result["last_execution"]["turn_id"].as_str())
+            .map(str::to_owned);
+        if let Some(audit) = super::dots_audit::status(
+            binding["connector_id"].as_str().unwrap_or_default(),
+            &binding,
+            turn.as_deref(),
+        ) {
+            result["audit"] = audit;
+        }
+    }
+    Ok(success(result))
 }
 
 async fn change(State(state): State<AppState>, Json(body): Json<Value>) -> ApiResult {

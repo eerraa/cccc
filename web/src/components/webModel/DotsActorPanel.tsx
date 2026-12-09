@@ -12,6 +12,7 @@ import {
   nativeActorCard as dotsCard,
 } from "./NativeActorSections";
 import { DotsPluginStep } from "./DotsPluginStep";
+import { DotsAuditSection } from "./DotsAuditSection";
 import { phaseTone } from "./nativeActorStatus";
 
 type DotsActorPanelProps = {
@@ -482,6 +483,8 @@ function ActorPanel({
           {recovery}
         </NativeActorDelivery>
       )}
+      {/* LOCAL PATCH (Dots request audit) */}
+      {!setup && state?.audit ? <DotsAuditSection audit={state.audit} active={unresolved} /> : null}
       {readOnly && state && !hasDelivery ? (
         <p className="text-xs text-[var(--color-text-secondary)]">{t("dotsActor.adminSetup")}</p>
       ) : readOnly || (!setup && hasDelivery) ? null : hasDelivery ? (
