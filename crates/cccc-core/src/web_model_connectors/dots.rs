@@ -281,6 +281,37 @@ pub fn dots_binding_for_token(connector: &Value, token: &str, tool_name: &str) -
     None
 }
 
+/// LOCAL PATCH (session-scoped execution): a call from the explicitly paired Dot
+/// host session -- including Dot cloud sub-agents that share that session -- may
+/// use business tools while the current accepted execution is active, without
+/// carrying the execution credential. Authority is identical to the execution
+/// credential's: it ends when the turn completes, is interrupted or expires.
+pub fn dots_execution_binding_for_session(
+    connector: &Value,
+    session: &str,
+    tool_name: &str,
+) -> Option<Value> {
+    if tool_name == "cccc_runtime_wait_next_turn" {
+        return None;
+    }
+    let (dots, binding) = state(connector)?;
+    if session.is_empty() || binding["session_key"] != session {
+        return None;
+    }
+    let record = &dots["execution"];
+    let event_id = record["event_id"].as_str().filter(|id| !id.is_empty())?;
+    if !execution_matches(record, dots, event_id, "active") {
+        return None;
+    }
+    let mut captured = binding.clone();
+    captured["connector_id"] = connector["connector_id"].clone();
+    captured["dots_epoch"] = dots["epoch"].clone();
+    captured["dots_wake_id"] = json!(event_id);
+    captured["dots_stage"] = json!("execution");
+    captured["dots_turn_id"] = record["turn_id"].clone();
+    Some(captured)
+}
+
 /// Only a previously approved host session may request the current task.
 /// The returned snapshot is claim-only and cannot authorize business tools.
 pub fn dots_claim_binding(connector: &Value, session: &str) -> Option<Value> {

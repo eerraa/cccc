@@ -85,14 +85,23 @@ pub(super) fn resolve(
             )
         })?;
         if paired["transport"] == "mcp_events" {
-            if request["params"]["name"] != "cccc_runtime_wait_next_turn" {
-                return Err(ApiError::forbidden(
-                    "dots_execution_token_required: pairing authorizes only one current task claim. Business tools require the execution actor_token returned by cccc_runtime_wait_next_turn",
-                ));
+            let tool_name = request["params"]["name"].as_str().unwrap_or_default();
+            // LOCAL PATCH: the paired session may use business tools during the
+            // active execution (see dots_execution_binding_for_session).
+            if let Some(execution) = web_model_connectors::dots_execution_binding_for_session(
+                connector, &session, tool_name,
+            ) {
+                execution
+            } else {
+                if tool_name != "cccc_runtime_wait_next_turn" {
+                    return Err(ApiError::forbidden(
+                        "dots_execution_token_required: pairing authorizes only one current task claim. Business tools require the execution actor_token returned by cccc_runtime_wait_next_turn",
+                    ));
+                }
+                web_model_connectors::dots_claim_binding(connector, &session).ok_or_else(|| {
+                    ApiError::forbidden("dots_pairing_changed: get new setup instructions in CCCC")
+                })?
             }
-            web_model_connectors::dots_claim_binding(connector, &session).ok_or_else(|| {
-                ApiError::forbidden("dots_pairing_changed: get new setup instructions in CCCC")
-            })?
         } else {
             paired
         }
