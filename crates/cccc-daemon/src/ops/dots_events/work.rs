@@ -40,6 +40,8 @@ pub(super) fn claim(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             return Err(denied("dots_binding_changed"));
         };
         if route["revision"] != captured["revision"]
+            // LOCAL PATCH (re-pair keep subscription): do not revive a stale claim.
+            || route["pairing_id"] != captured["pairing_id"]
             || route["session_key"].as_str().is_none_or(str::is_empty)
             || route["session_key"] != captured["session_key"]
             || c["dots"]["epoch"] != captured["dots_epoch"]

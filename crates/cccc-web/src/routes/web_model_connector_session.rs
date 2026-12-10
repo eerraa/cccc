@@ -195,7 +195,11 @@ pub(super) async fn handle(state: &AppState, connector: &Value, request: &Value)
             .await
         {
             Ok(mut pair) => {
-                pair["instructions"] = if pair["routing_mode"] == "mcp_events" {
+                // LOCAL PATCH (re-pair keep subscription): never direct a repaired Dot
+                // into the ordinary task setup flow.
+                pair["instructions"] = if pair["repair"] == true && pair["routing_mode"] == "mcp_events" {
+                    json!("Re-paired. Leave the existing native event task and subscription unchanged. Call cccc_connector_status once with {} and verify paired=true. Do not claim work here.")
+                } else if pair["routing_mode"] == "mcp_events" {
                     json!(
                         "This Dot conversation is paired with the selected CCCC Actor. No business task was claimed. Continue saving or updating the native event task from the setup instructions. Save a handler that calls cccc_runtime_wait_next_turn with {} and no literal credential. Pairing alone does not authorize business tools; use only the execution actor_token returned by a successful claim."
                     )

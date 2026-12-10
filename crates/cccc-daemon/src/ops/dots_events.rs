@@ -20,6 +20,8 @@ pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
     Some(match request.op.as_str() {
         "dots_events_status" => Operation::new(Read, status),
         "dots_events_connect" => Operation::new(GlobalWrite, connect),
+        // LOCAL PATCH (re-pair keep subscription): serialized with claim and lifecycle.
+        "dots_events_repair" => Operation::new(GlobalWrite, repair),
         "dots_events_disconnect" => Operation::new(GlobalWrite, disconnect),
         "dots_events_subscribe" => Operation::new(GlobalWrite, subscription::subscribe),
         "dots_events_unsubscribe" => Operation::new(GlobalWrite, subscription::unsubscribe),
@@ -324,9 +326,55 @@ fn connect(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     )
 }
 
+// LOCAL PATCH (re-pair keep subscription): no raw store errors on this path.
+fn repair_error(error: io::Error) -> OpError {
+    match error.to_string().as_str() {
+        "delivery_unresolved" => OpError::new("delivery_unresolved",
+            "Finish the Dots turn or use End this turn before re-pairing"),
+        "dots_not_paired" => OpError::new("dots_not_paired", "Only an already paired Dot can be re-paired"),
+        "dots_session_unchanged" => OpError::new("dots_session_unchanged", "This Dot session is already paired"),
+        "binding_conflict" => OpError::new("binding_conflict", "This conversation already belongs to another Actor"),
+        "pairing_changed" | "pairing_expired" | "pairing_invalid" =>
+            OpError::new("pairing_invalid", "Get fresh re-pair instructions for this Dot"),
+        _ => state_error(error),
+    }
+}
+
+fn repair(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    user(request)?;
+    let (group, actor) = group_actor(home, request)?;
+    super::actor_switch::refuse_pending(home, &group.group_id, &actor.id)?;
+    repair_ready(home, &group, &actor)?;
+    let current = connector(home, &group, &actor)?.ok_or_else(||
+        OpError::new("dots_not_paired", "Only an already paired Dot can be re-paired"))?;
+    let id = current["connector_id"].as_str()
+        .ok_or_else(|| OpError::new("connector_unavailable", "Dots connection is unavailable"))?;
+    let pair = store::begin_dots_repairing(home, id, &group.group_id, &actor.id,
+        &cccc_core::actors::generation_identity(&actor)).map_err(repair_error)?;
+    object(json!({"pairing_code":pair["code"]}))
+}
+
+// Retain the ordinary pairing guard against a previous local runtime owner.
+// This is not a requirement to disable the headless Dot Actor.
+fn repair_ready(home: &HomeLayout, group: &GroupDoc, actor: &Actor) -> Result<(), OpError> {
+    if super::actor_runtime::actor_is_running(group, actor) {
+        return Err(OpError::new("actor_must_be_stopped",
+            "Stop the previous Actor runtime before re-pairing Dots"));
+    }
+    unresolved(home, group, actor).map_err(|error| {
+        if error.code == "delivery_unresolved" {
+            repair_error(denied("delivery_unresolved"))
+        } else {
+            error
+        }
+    })
+}
+
 /// Called only by the authenticated private Web port's existing pairing tool,
 /// under the global lifecycle permit. A Dot code pairs only its fixed route.
-pub(super) fn accept_pairing(home: &HomeLayout, id: &str, pair: &Value) -> OpResult {
+pub(super) fn accept_pairing(
+    home: &HomeLayout, id: &str, pair: &Value, code: &str, session: &str,
+) -> OpResult {
     let request = DaemonRequest {
         v: 1,
         op: "web_model_pairing_accept".into(),
@@ -342,6 +390,14 @@ pub(super) fn accept_pairing(home: &HomeLayout, id: &str, pair: &Value) -> OpRes
             "pairing_changed",
             "The selected Dot Actor changed; get new setup instructions",
         ));
+    }
+    // LOCAL PATCH (re-pair keep subscription): check the canonical turn again
+    // under the global permit. The connector transaction also fences private execution.
+    if pair["repair"] == true {
+        repair_ready(home, &group, &actor)?;
+        store::confirm_dots_repairing(home, id, pair, code, session).map_err(repair_error)?;
+        return object(json!({"state":"bound","routing_mode":"mcp_events","repair":true,
+            "group_id":group.group_id,"actor_id":actor.id}));
     }
     if super::actor_runtime::actor_is_running(&group, &actor) {
         return Err(OpError::new(

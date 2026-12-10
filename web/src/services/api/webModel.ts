@@ -133,7 +133,8 @@ export function fetchDotsActorState(groupId: string, actorId: string) {
 export function updateDotsActorConnection(
   groupId: string,
   actorId: string,
-  action: "connect" | "disconnect" | "resolve",
+  // LOCAL PATCH (re-pair keep subscription)
+  action: "connect" | "repair" | "disconnect" | "resolve",
   turnId?: string,
 ) {
   return apiJson<DotsActorActionResult>("/api/v1/web-model/dots", {

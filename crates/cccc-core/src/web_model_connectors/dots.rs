@@ -3,6 +3,11 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
+// LOCAL PATCH (re-pair keep subscription)
+mod repair;
+pub use repair::{begin_dots_repairing, confirm_dots_repairing};
+pub(super) use repair::{REPAIR_PREFIX, repair_target};
+
 pub const DOTS_URL: &str = "https://chatgpt.com/dots/home";
 
 pub(super) fn state(connector: &Value) -> Option<(&Value, Value)> {
@@ -92,6 +97,7 @@ pub fn begin_dots_pairing(home: &HomeLayout, id: &str) -> io::Result<Option<Valu
             binding["actor_id"].as_str().expect("actor"),
             binding["generation"].as_str().expect("generation"),
             false,
+            "wm_pair_",
         );
         pair["transport"] = json!("mcp_events");
         pair["revision"] = binding["revision"].clone();
@@ -115,7 +121,9 @@ pub fn confirm_dots_pairing(home: &HomeLayout, id: &str, pairing_id: &str) -> io
         let key = route_key(group, actor);
         let pair =
             pairing_for_actor(connector, group, actor).ok_or_else(|| error("pairing_invalid"))?;
-        if pair["pairing_id"] != pairing_id
+        // LOCAL PATCH (re-pair keep subscription): the normal path never replaces a session.
+        if pair["repair"] == true
+            || pair["pairing_id"] != pairing_id
             || pair["transport"] != "mcp_events"
             || pair["generation"] != binding["generation"]
             || pair["revision"] != binding["revision"]
@@ -445,6 +453,13 @@ pub(super) fn validate_context(
         )
     {
         return Err(error("dots_actor_stopped"));
+    }
+    // LOCAL PATCH (re-pair keep subscription): an already-captured host route
+    // must not revive even if the owner later pairs the original session again.
+    if matches!(expected["dots_stage"].as_str(), Some("claim" | "session"))
+        && expected["pairing_id"] != binding["pairing_id"]
+    {
+        return Err(error("dots_task_expired"));
     }
     if expected["dots_stage"] == "claim" {
         return if binding["session_key"]

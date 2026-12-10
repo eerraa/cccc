@@ -80,6 +80,8 @@ async fn change(State(state): State<AppState>, Json(body): Json<Value>) -> ApiRe
         .clone();
     let op = match action.as_str() {
         "connect" => "dots_events_connect",
+        // LOCAL PATCH (re-pair keep subscription): private administrator route only.
+        "repair" => "dots_events_repair",
         "disconnect" => "dots_events_disconnect",
         "resolve" => {
             args.insert("action".into(), json!("resolve"));
@@ -94,6 +96,14 @@ async fn change(State(state): State<AppState>, Json(body): Json<Value>) -> ApiRe
         _ => return Err(ApiError::bad("Unknown Dots connection action")),
     };
     let mut result = call(&state, op, args).await?;
+    if action == "repair" {
+        let code = result["pairing_code"].as_str().filter(|code| !code.is_empty())
+            .ok_or_else(|| ApiError::bad("Dots re-pair code is unavailable"))?;
+        let args = json!({"code":code});
+        return Ok(success(json!({"instructions":format!(
+            "In this Dot conversation, call cccc_pair once with {args}. This code expires in 10 minutes. Keep the existing native event task and subscription unchanged; do not create or update either. On success, call cccc_connector_status once with {{}} and verify paired=true. Do not claim work as part of re-pairing."
+        )})));
+    }
     if action == "connect" {
         let token = result
             .as_object_mut()

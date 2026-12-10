@@ -554,6 +554,64 @@ fn dots_connect_reuses_enabled_binding_without_retiring_subscription_or_pending_
     );
 }
 
+// LOCAL PATCH (re-pair keep subscription): check the lifecycle and durable state
+// through the existing owner/daemon test fixture, never through a live binding.
+#[test]
+fn dots_repair_changes_only_the_session_and_spends_the_code() {
+    let f = Fixture::new();
+    f.start();
+    f.source("pending across repair");
+    let wake = f.delivery();
+    f.received(&wake, 200);
+    store::dots_record_claim_rejection(&f.home, &f.connector_id, "conversation_not_paired")
+        .expect("record fixture rejection");
+    let before = f.private();
+    let old = f.claim_capture();
+    let old_session = old["session_key"].as_str().expect("fixture session");
+    let old_standing = store::dots_session_binding(&before, old_session, "cccc_repo").unwrap();
+    let issued = f.call("dots_events_repair", json!({}));
+    assert_eq!(issued.as_object().unwrap().len(), 1);
+    let accept = json!({"connector_id":f.connector_id,"code":issued["pairing_code"],
+                        "session_key":"fixture-replacement"});
+    let response = f.call("web_model_pairing_accept", accept.clone());
+    assert_eq!(response["repair"], true);
+    assert!(response.get("receipt").is_none());
+    let after = f.private();
+    for field in ["revision", "epoch", "subscription", "wake", "execution", "last_execution"] {
+        assert!(before["dots"][field] == after["dots"][field], "{field} changed");
+    }
+    assert!(before["dots"]["claim_rejection"].is_object());
+    assert!(after["dots"].get("claim_rejection").is_none());
+    assert!(store::dots_subscription_binding(&after, &f.subscription_token).is_some());
+    let new = store::dots_claim_binding(&after, "fixture-replacement").unwrap();
+    assert_ne!(old["pairing_id"], new["pairing_id"]);
+    assert!(store::dots_claim_binding(&after, old_session).is_none());
+    assert!(store::dots_session_binding(&after, old_session, "cccc_repo").is_none());
+    assert!(store::validate_binding(&f.home, &old_standing).is_err());
+    assert!(store::validate_binding(&f.home, &old).is_err());
+    assert!(!f.response("web_model_pairing_accept", accept).ok);
+    let turn = f.claim(&new);
+    assert_eq!(turn["status"], "work_available");
+    assert!(store::dots_execution_binding_for_session(&f.private(), old_session, "cccc_repo").is_none());
+}
+
+#[test]
+fn dots_repair_is_owner_only_and_checks_for_unfinished_turn_again_on_accept() {
+    let f = Fixture::new();
+    f.start();
+    let denied = f.response("dots_events_repair", json!({"by":"dot"}));
+    assert_eq!(denied.error.unwrap().code, "permission_denied");
+    let code = f.call("dots_events_repair", json!({}))["pairing_code"].clone();
+    f.source("work starts after the owner gets a code");
+    f.delivery();
+    f.claim(&f.claim_capture());
+    let before = f.private();
+    let accept = json!({"connector_id":f.connector_id,"code":code,"session_key":"fixture-replacement"});
+    assert_eq!(f.response("dots_events_repair", json!({})).error.unwrap().code, "delivery_unresolved");
+    assert_eq!(f.response("web_model_pairing_accept", accept).error.unwrap().code, "delivery_unresolved");
+    assert!(f.private() == before);
+}
+
 #[test]
 fn dots_connect_requires_unfinished_turn_resolution_and_disconnect_still_requires_stop() {
     let f = Fixture::new();

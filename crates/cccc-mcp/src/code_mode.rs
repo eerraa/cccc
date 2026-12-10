@@ -221,6 +221,12 @@ pub(crate) fn binding_identity(binding: &Value) -> Value {
         "revision": binding["revision"]
     });
     if binding["transport"] == "mcp_events" {
+        // LOCAL PATCH (re-pair keep subscription): standing PTYs and cells belong
+        // to this pairing, not just the preserved route revision/epoch. This is
+        // an ownership discriminator, never a substitute for host authentication.
+        if binding["dots_stage"] == "session" {
+            identity["pairing_id"] = binding["pairing_id"].clone();
+        }
         for field in [
             "transport",
             "dots_epoch",

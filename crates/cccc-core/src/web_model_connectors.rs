@@ -17,6 +17,8 @@ pub use grok::{bind_grok, grok_bot_url};
 mod dots;
 pub mod grok_webhook;
 pub use dots::{
+    // LOCAL PATCH (re-pair keep subscription)
+    begin_dots_repairing, confirm_dots_repairing,
     DOTS_URL, begin_dots_pairing, bind_dots, confirm_dots_pairing, dots_binding_for_token,
     dots_claim_binding, dots_claim_rejection_outstanding, dots_execution_binding_for_session,
     // LOCAL PATCH (session standing access)
@@ -430,7 +432,7 @@ pub fn begin_pairing(
         if c["bindings"][route_key(group, actor)]["transport"] == "mcp_events" {
             return Err(error("dots_requires_event_binding"));
         }
-        let (record, result) = pairing_candidate(group, actor, generation, automatic);
+        let (record, result) = pairing_candidate(group, actor, generation, automatic, "wm_pair_");
         // One record per Actor. Expired/failed attempts are retained until an
         // explicit retry or lifecycle removal, so a supervisor cannot resend.
         c["pairings"][route_key(group, actor)] = record;
@@ -443,9 +445,10 @@ fn pairing_candidate(
     actor: &str,
     generation: &str,
     automatic: bool,
+    prefix: &str, // LOCAL PATCH (re-pair keep subscription): distinct code domain.
 ) -> (Value, Value) {
     let code = format!(
-        "wm_pair_{}{}",
+        "{prefix}{}{}",
         Uuid::new_v4().simple(),
         Uuid::new_v4().simple()
     );
@@ -462,13 +465,19 @@ pub fn accept_pairing(home: &HomeLayout, id: &str, code: &str, session: &str) ->
     if code.is_empty() || session.is_empty() {
         return Err(error("pairing_required"));
     }
+    // LOCAL PATCH (re-pair keep subscription): only discover the fixed target.
+    // A refused lifecycle check must not reserve, consume or bind the code.
+    if code.starts_with(dots::REPAIR_PREFIX) {
+        let mut root = read(home)?;
+        return dots::repair_target(current(&mut root, id)?, code);
+    }
     update(home, |root| {
         let c = current(root, id)?;
         require_chatgpt(c)?;
         let digest = hash(code);
         let pair = c["pairings"]
             .as_object_mut()
-            .and_then(|ps| ps.values_mut().find(|p| p["code_hash"] == digest))
+            .and_then(|ps| ps.values_mut().find(|p| p["repair"] != true && p["code_hash"] == digest))
             .ok_or_else(|| error("pairing_invalid"))?;
         if pair["expires_at_ms"].as_i64().is_none_or(|t| t <= now_ms()) {
             return Err(error("pairing_expired"));
@@ -612,6 +621,10 @@ pub fn confirm_pairing(
             return Err(error("dots_requires_event_binding"));
         }
         let pair = pairing_for_actor(c, group, actor).ok_or_else(|| error("pairing_expired"))?;
+        // LOCAL PATCH (re-pair keep subscription): never use a repair for browser pairing.
+        if pair["repair"] == true {
+            return Err(error("dots_requires_event_binding"));
+        }
         if pair["expires_at_ms"].as_i64().is_none_or(|t| t <= now_ms()) {
             return Err(error("pairing_expired"));
         }

@@ -88,7 +88,9 @@ fn execute(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         // commits only its explicitly selected route after lifecycle validation.
         let pair = store::accept_pairing(home, &id, &code, &session).map_err(OpError::io)?;
         if pair["transport"] == "mcp_events" {
-            return super::dots_events::accept_pairing(home, &id, &pair);
+            // LOCAL PATCH (re-pair keep subscription): the commit needs the
+            // presented code and host-derived session after lifecycle checks.
+            return super::dots_events::accept_pairing(home, &id, &pair, &code, &session);
         }
         return object(
             json!({"state":pair["state"],"pairing_id":pair["pairing_id"],"receipt":pair["receipt"]}),

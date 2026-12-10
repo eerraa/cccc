@@ -75,7 +75,8 @@ function ActorPanel({
   const [actionError, setActionError] = useState("");
   const [action, setAction] = useState("");
   const [pluginCreating, setPluginCreating] = useState(false);
-  const [instructions, setInstructions] = useState("");
+  // LOCAL PATCH (re-pair keep subscription): repair instructions never use setup/task copy.
+  const [instructions, setInstructions] = useState<{ text: string; repair: boolean } | null>(null);
   const [copied, setCopied] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const revision = useRef(0);
@@ -86,7 +87,7 @@ function ActorPanel({
   useEffect(() => {
     if (!visible) {
       revision.current += 1;
-      setInstructions("");
+      setInstructions(null);
       setAction("");
       current.current.onBusyChange?.(false);
       return;
@@ -143,10 +144,12 @@ function ActorPanel({
     [],
   );
 
-  const update = async (nextAction: "connect" | "disconnect" | "resolve") => {
+  const update = async (nextAction: "connect" | "repair" | "disconnect" | "resolve") => {
     if (readOnly || !canAccessConnection || saving || action || pluginCreating || !state) return;
     const turnId = nextAction === "resolve" ? state.active_turn_id || undefined : undefined;
     if (nextAction !== "resolve" && state.active_turn_id) return;
+    if (nextAction === "repair" && (!state.paired || !window.confirm(t("dotsActor.repairConfirm"))))
+      return;
     if (
       nextAction === "resolve" &&
       (!turnId ||
@@ -163,6 +166,7 @@ function ActorPanel({
       return;
     const startedRevision = ++revision.current;
     setAction(nextAction);
+    if (nextAction === "repair" || instructions?.repair) setInstructions(null);
     setActionError("");
     setCopied(false);
     current.current.onBusyChange?.(true);
@@ -174,11 +178,15 @@ function ActorPanel({
       const response = await api.updateDotsActorConnection(groupId, actorId, nextAction, turnId);
       if (!current.current.isVisible || startedRevision !== revision.current) return;
       if (!response.ok) {
-        const key = requestErrorKeys[response.error?.code || ""];
+        const code = response.error?.code || "";
+        const key = nextAction === "repair" && code === "delivery_unresolved"
+          ? "dotsActor.repairBusy" : requestErrorKeys[code];
         setActionError(key ? t(key) : response.error?.message || t("dotsActor.actionFailed"));
         return;
       }
-      setInstructions(nextAction === "connect" ? response.result.instructions || "" : "");
+      const text = response.result.instructions;
+      setInstructions((nextAction === "connect" || nextAction === "repair") && text
+        ? { text, repair: nextAction === "repair" } : null);
       setRefresh((value) => value + 1);
     } catch (error) {
       if (current.current.isVisible && startedRevision === revision.current)
@@ -192,9 +200,10 @@ function ActorPanel({
   };
 
   const copyInstructions = async () => {
+    if (!instructions) return;
     const startedRevision = revision.current;
     try {
-      await navigator.clipboard.writeText(instructions);
+      await navigator.clipboard.writeText(instructions.text);
       if (current.current.isVisible && startedRevision === revision.current) setCopied(true);
     } catch {
       if (current.current.isVisible && startedRevision === revision.current)
@@ -280,6 +289,14 @@ function ActorPanel({
       {t("dotsActor.sharedSettings")}
     </Button>
   ) : null;
+  const repairRow = !readOnly && state?.connected && state.paired ? (
+    <DotsSettingRow label={t("dotsActor.repair")} hint={t("dotsActor.repairHint")}>
+      <Button type="button" variant="outline" disabled={locked || unresolved}
+        onClick={() => void update("repair")}>
+        {t("dotsActor.repair")}
+      </Button>
+    </DotsSettingRow>
+  ) : null;
   const disconnectRow =
     !readOnly && state?.connected ? (
       <DotsSettingRow
@@ -300,22 +317,22 @@ function ActorPanel({
   const instructionsBox = instructions ? (
     <>
       <label className="text-xs font-medium" htmlFor={`dots-instructions-${actorId}`}>
-        {t("dotsActor.instructions")}
+        {t(instructions.repair ? "dotsActor.repairInstructions" : "dotsActor.instructions")}
       </label>
       <textarea
         id={`dots-instructions-${actorId}`}
         readOnly
-        value={instructions}
+        value={instructions.text}
         rows={5}
         className="min-h-32 w-full flex-1 resize-y rounded-lg border border-[var(--glass-border-subtle)] bg-[var(--glass-panel-bg)] p-3 font-mono text-xs leading-relaxed"
       />
       <div>
         <Button type="button" disabled={locked} onClick={() => void copyInstructions()}>
-          {t(copied ? "dotsActor.copied" : "dotsActor.copyInstructions")}
+          {t(copied ? "dotsActor.copied" : instructions.repair ? "dotsActor.copyRepair" : "dotsActor.copyInstructions")}
         </Button>
       </div>
       <p className="text-xs leading-relaxed text-[var(--color-text-muted)]">
-        {t("dotsActor.nativeStepPasteConfirm")}
+        {t(instructions.repair ? "dotsActor.repairHint" : "dotsActor.nativeStepPasteConfirm")}
       </p>
     </>
   ) : null;
@@ -512,6 +529,7 @@ function ActorPanel({
               {sharedButton}
             </DotsSettingRow>
           ) : null}
+          {repairRow}
           {disconnectRow}
         </section>
       ) : (
@@ -550,6 +568,7 @@ function ActorPanel({
           <DotsSetupTips t={t}>
             {disconnectRow ? (
               <div className={`${dotsCard} overflow-hidden [&>div]:border-t-0`}>
+                {repairRow}
                 {disconnectRow}
               </div>
             ) : null}
